@@ -1,0 +1,45 @@
+{
+  "name": "Pink Froggy",
+  "spawn_position": [400, 280],
+  "stats": {
+    "health": 100,
+    "lives": 3,
+    "move_speed": 2,
+    "jump_strength": 8,
+    "tongue_length": 50,
+    "tongue_speed": 1.5,
+    "tongue_height": 3,
+    "tongue_color": [172, 61, 177]
+  },
+  "controls": {
+    "left": "left",
+    "right": "right",
+    "jump": "up",
+    "down": "down",
+    "attack": "rshift",
+    "special_attack": "rctrl"
+  },
+  "images": {
+    "idle": {
+      "right": "assets/characters/pink_froggy/frog_p2_right.png",
+      "left": "assets/characters/pink_froggy/frog_p2_left.png"
+    },
+    "walking": {
+      "right": [
+        "assets/characters/pink_froggy/frog_p2_right_walk1.png",
+        "assets/characters/pink_froggy/frog_p2_right_walk2.png"
+      ],
+      "left": [
+        "assets/characters/pink_froggy/frog_p2_left_walk1.png",
+        "assets/characters/pink_froggy/frog_p2_left_walk2.png"
+      ]
+    },
+    "attacking": {
+      "right": "assets/characters/pink_froggy/frog_p2_attack_right.png",
+      "left": "assets/characters/pink_froggy/frog_p2_attack_left.png"
+    },
+    "ducking": "assets/characters/pink_froggy/frog_p2_duck.png",
+    "dead": "assets/characters/pink_froggy/dead_img.png"
+  }
+}
+

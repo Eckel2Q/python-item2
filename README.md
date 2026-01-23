@@ -49,3 +49,36 @@ pip install pygame
 ## Running the game
 
 run by typing "python froggy_fighters.py" in the console
+
+## Profiling and State Logging
+
+Create a config file at config/game_config.json to enable profiling and state logging:
+
+```json
+{
+  "debug": {
+    "profiling_enabled": true,
+    "profiling_output": "performance_profile.json",
+    "state_logging_enabled": true,
+    "state_logging_output": "state_history.jsonl"
+  }
+}
+```
+
+Profiling collects exactly 750 frames and writes performance_profile.json. State logging appends a JSON line every 10 frames to state_history.jsonl.
+
+## Visualization Tools
+
+Generate performance graphs:
+
+```bash
+python performance_graphs.py --input performance_profile.json
+```
+
+Generate state history graphs:
+
+```bash
+python state_history_graphs.py --input state_history.jsonl
+```
+
+Both scripts save PNG outputs in the same directory as the script.

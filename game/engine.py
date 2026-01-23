@@ -2,6 +2,8 @@
 import pygame
 import sys
 import time
+import json
+import os
 from typing import Dict, List, Any, Optional
 from .input_manager import InputManager
 from .character import Character
@@ -10,6 +12,114 @@ from .renderer import Renderer
 from .game_state import GameState
 from .rollback_manager import RollbackManager, ProceduralMapGenerator, VolumetricLighting
 from .sound_manager import SoundManager
+
+class FrameProfiler:
+    def __init__(self, enabled: bool, output_path: str, target_frames: int = 750):
+        self.enabled = enabled
+        self.output_path = output_path
+        self.target_frames = target_frames
+        self.frame_times = []
+        self.update_deterministic_times = []
+        self.input_times = []
+        self.collision_times = []
+        self.render_times = []
+        self._frame_start = None
+        self._current_input = 0.0
+        self._current_update = 0.0
+        self._current_collision = 0.0
+        self._current_render = 0.0
+    
+    def begin_frame(self):
+        if not self.enabled:
+            return
+        self._frame_start = time.perf_counter()
+        self._current_input = 0.0
+        self._current_update = 0.0
+        self._current_collision = 0.0
+        self._current_render = 0.0
+    
+    def record_input_time(self, duration: float):
+        if not self.enabled:
+            return
+        self._current_input += duration
+    
+    def add_update_time(self, duration: float):
+        if not self.enabled:
+            return
+        self._current_update += duration
+    
+    def add_collision_time(self, duration: float):
+        if not self.enabled:
+            return
+        self._current_collision += duration
+    
+    def add_render_time(self, duration: float):
+        if not self.enabled:
+            return
+        self._current_render += duration
+    
+    def end_frame(self):
+        if not self.enabled or self._frame_start is None:
+            return
+        total_time = time.perf_counter() - self._frame_start
+        self.frame_times.append(total_time)
+        self.update_deterministic_times.append(self._current_update)
+        self.input_times.append(self._current_input)
+        self.collision_times.append(self._current_collision)
+        self.render_times.append(self._current_render)
+        self._frame_start = None
+        if len(self.frame_times) >= self.target_frames:
+            self._export()
+            self.enabled = False
+    
+    def _export(self):
+        data = {
+            "update_deterministic_times": self.update_deterministic_times[:self.target_frames],
+            "input_times": self.input_times[:self.target_frames],
+            "collision_times": self.collision_times[:self.target_frames],
+            "render_times": self.render_times[:self.target_frames],
+            "frame_times": self.frame_times[:self.target_frames]
+        }
+        output_dir = os.path.dirname(self.output_path)
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
+        with open(self.output_path, "w") as f:
+            json.dump(data, f)
+
+class GameStateLogger:
+    def __init__(self, enabled: bool, output_path: str):
+        self.enabled = enabled
+        self.output_path = output_path
+    
+    def log_from_engine(self, game_engine):
+        if not self.enabled:
+            return
+        current_frame = game_engine.current_frame
+        if current_frame <= 0 or current_frame % 10 != 0:
+            return
+        confirmed_frame = getattr(game_engine.rollback_manager, "confirmed_frame", 0)
+        p1_x = 0
+        p1_health = 0
+        p2_y_velocity = 0
+        if len(game_engine.characters) > 0:
+            p1 = game_engine.characters[0]
+            p1_x = float(getattr(getattr(p1, "position", 0), "x", 0))
+            p1_health = int(getattr(p1, "health", 0))
+        if len(game_engine.characters) > 1:
+            p2 = game_engine.characters[1]
+            p2_y_velocity = float(getattr(getattr(p2, "velocity", 0), "y", 0))
+        entry = {
+            "current_frame": int(current_frame),
+            "confirmed_frame": int(confirmed_frame),
+            "player1_x": p1_x,
+            "player1_health": p1_health,
+            "player2_y_velocity": p2_y_velocity
+        }
+        output_dir = os.path.dirname(self.output_path)
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
+        with open(self.output_path, "a") as f:
+            f.write(json.dumps(entry) + "\n")
 
 class GameEngine:
     """Enhanced game engine with comprehensive rollback netcode support"""
@@ -47,6 +157,7 @@ class GameEngine:
         # Load or generate map with destructible tiles
         if config.get('map.use_procedural', True):
             self.map_loader.game_map = self.map_generator.generate_map()
+            self.map_loader.map_version += 1
             self.tile_rects = self.map_loader._generate_collision_rects()
             # Initialize destructible tiles tracking
             self.map_loader.destructible_tiles = {}
@@ -96,6 +207,14 @@ class GameEngine:
         # Game state
         self.running = True
         self.paused = False
+
+        profiling_enabled = self.config.get('debug.profiling_enabled', False)
+        profiling_output = self.config.get('debug.profiling_output', 'performance_profile.json')
+        self.profiler = FrameProfiler(profiling_enabled, profiling_output)
+
+        state_logging_enabled = self.config.get('debug.state_logging_enabled', False)
+        state_logging_output = self.config.get('debug.state_logging_output', 'state_history.jsonl')
+        self.state_logger = GameStateLogger(state_logging_enabled, state_logging_output)
         
         # Debug and testing
         self.debug_mode = config.get('debug.enabled', False)
@@ -223,41 +342,45 @@ class GameEngine:
         last_time = time.time()
 
         while self.running:
+            self.profiler.begin_frame()
             current_time = time.time()
             elapsed_time = current_time - last_time
             last_time = current_time
             self.lag_accumulator += elapsed_time
             
             # Handle events
+            input_start = time.perf_counter()
             events = pygame.event.get()
             self._handle_events(events)
             
             if not self.paused:
                 # Update input manager once per frame
                 self.input_manager.update(events)
-
-                # Fixed-timestep update loop
+            input_end = time.perf_counter()
+            self.profiler.record_input_time(input_end - input_start)
+            
+            if not self.paused:
                 while self.lag_accumulator >= self.dt:
-                    # Store input for this physics tick
                     self._store_input_history()
-                    
-                    # Save state before update for rollback
                     self.rollback_manager.save_state(self.current_frame, self)
-                    
-                    # Update game state deterministically
-                    self._update()
-                    
-                    # Advance frame counter
+                    update_start = time.perf_counter()
+                    self._update_deterministic(self.rollback_manager.get_random(), self.profiler)
+                    update_end = time.perf_counter()
+                    self.profiler.add_update_time(update_end - update_start)
                     self.current_frame += 1
                     self.rollback_manager.advance_frame()
-
+                    self.state_logger.log_from_engine(self)
                     self.lag_accumulator -= self.dt
             
             # Render
-            self._render() # Pass interpolation factor later if needed
+            render_start = time.perf_counter()
+            self._render()
+            render_end = time.perf_counter()
+            self.profiler.add_render_time(render_end - render_start)
             
             # Performance monitoring
             self._update_performance_stats(current_time)
+            self.profiler.end_frame()
             
             # No need for clock.tick() in a fixed-timestep loop, but can be used to prevent spinning
             # For this game, we'll let it run as fast as possible to process inputs.
@@ -309,9 +432,9 @@ class GameEngine:
             return
         
         # Use deterministic update for rollback consistency
-        self._update_deterministic(self.rollback_manager.get_random())
+        self._update_deterministic(self.rollback_manager.get_random(), self.profiler)
     
-    def _update_deterministic(self, rng):
+    def _update_deterministic(self, rng, profiler=None):
         """Deterministic update for perfect rollback consistency"""
         if self.game_state.is_game_over():
             return
@@ -321,11 +444,15 @@ class GameEngine:
             if character.lives > 0:
                 character.update_deterministic(
                     self.dt, self.input_manager, self.config, rng, 
-                    self.tile_rects, self.game_surface.get_rect()
+                    self.tile_rects, self.game_surface.get_rect(), profiler
                 )
         
         # Handle combat with frame-perfect hit detection
+        combat_start = time.perf_counter()
         self._handle_combat_deterministic(rng)
+        combat_end = time.perf_counter()
+        if profiler:
+            profiler.add_collision_time(combat_end - combat_start)
         
         # Update destructible and rebuildable tiles
         self._update_destructible_tiles(rng)
@@ -390,6 +517,7 @@ class GameEngine:
                                 if tile_data['health'] <= 0:
                                     # Destroy tile
                                     self.map_loader.game_map[tile_y][tile_x] = '0'
+                                    self.map_loader.map_version += 1
                                     tile_data['destroyed_frame'] = self.current_frame
                                     tile_data['rebuild_time'] = 300 + rng.next_int(0, 120)  # 5-7 seconds
                                     
@@ -405,6 +533,7 @@ class GameEngine:
         
         for tile_x, tile_y in tiles_to_rebuild:
             self.map_loader.game_map[tile_y][tile_x] = '3'
+            self.map_loader.map_version += 1
             self.map_loader.destructible_tiles[(tile_x, tile_y)] = {
                 'destroyed_frame': -1,
                 'rebuild_time': 0,
@@ -509,6 +638,7 @@ class GameEngine:
         # Regenerate map if using procedural generation
         if self.config.get('map.use_procedural', True):
             self.map_loader.game_map = self.map_generator.generate_map()
+            self.map_loader.map_version += 1
             self.tile_rects = self.map_loader._generate_collision_rects(
                 self.tile_size, self.x_offset, self.y_offset
             )

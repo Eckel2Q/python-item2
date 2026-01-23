@@ -229,6 +229,8 @@ class RollbackManager:
         self.rng = DeterministicRandom()
         self.rollback_count = 0
         self.resimulation_count = 0
+        self._cached_map_version = None
+        self._cached_map_state = None
         
     def save_state(self, frame: int, game_engine) -> GameSnapshot:
         """Save complete game state for rollback with enhanced precision"""
@@ -239,11 +241,17 @@ class RollbackManager:
             character_states.append(char_state)
         
         # Capture map state with destructible tiles
-        map_state = {
-            'tiles': copy.deepcopy(game_engine.map_loader.game_map),
-            'tile_rects': [(r.x, r.y, r.width, r.height) for r in game_engine.tile_rects],
-            'destructible_tiles': copy.deepcopy(getattr(game_engine.map_loader, 'destructible_tiles', {}))
-        }
+        map_version = getattr(game_engine.map_loader, 'map_version', None)
+        if self._cached_map_version == map_version and self._cached_map_state is not None:
+            map_state = self._cached_map_state
+        else:
+            map_state = {
+                'tiles': copy.deepcopy(game_engine.map_loader.game_map),
+                'tile_rects': [(r.x, r.y, r.width, r.height) for r in game_engine.tile_rects],
+                'destructible_tiles': copy.deepcopy(getattr(game_engine.map_loader, 'destructible_tiles', {}))
+            }
+            self._cached_map_version = map_version
+            self._cached_map_state = map_state
         
         # Capture lighting state
         lighting_state = game_engine.lighting.get_state() if hasattr(game_engine, 'lighting') else {}
@@ -257,9 +265,7 @@ class RollbackManager:
         }
         
         # Capture input state
-        input_state = {}
-        if frame in game_engine.input_history:
-            input_state = copy.deepcopy(game_engine.input_history[frame])
+        input_state = game_engine.input_history.get(frame, {})
         
         # Create snapshot
         snapshot = GameSnapshot(
@@ -354,7 +360,7 @@ class RollbackManager:
         for player_id, inputs in frame_inputs.items():
             if player_id < len(game_engine.characters):
                 char = game_engine.characters[player_id]
-                char.input_state = copy.deepcopy(inputs)
+                char.input_state = inputs.copy()
     
     def _calculate_checksum(self, snapshot: GameSnapshot) -> str:
         """Calculate checksum for snapshot verification with enhanced precision"""

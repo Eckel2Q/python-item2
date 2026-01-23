@@ -1,7 +1,9 @@
 # game/character.py
 import pygame
 import math
+import time
 from enum import Enum
+from .image_cache import ImageCache
 
 class CharacterState(Enum):
     IDLE = "idle"
@@ -83,7 +85,7 @@ class Character(pygame.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = self.spawn_pos
     
-    def update_deterministic(self, dt, input_manager, game_config, rng, tile_rects, screen_rect):
+    def update_deterministic(self, dt, input_manager, game_config, rng, tile_rects, screen_rect, profiler=None):
         """Deterministic update for rollback consistency"""
         # Reset hit flag for this frame
         self.hit_this_frame = False
@@ -92,7 +94,7 @@ class Character(pygame.sprite.Sprite):
         self._update_input_state(input_manager)
         
         # Apply deterministic physics and handle collisions FIRST
-        self._apply_physics_and_handle_collisions(dt, game_config, tile_rects, screen_rect)
+        self._apply_physics_and_handle_collisions(dt, game_config, tile_rects, screen_rect, profiler)
 
         # Update state machine based on the new physics state
         self._update_state()
@@ -126,7 +128,7 @@ class Character(pygame.sprite.Sprite):
         if self.attack_cooldown <= 0 and not self.input_state['attack']:
             self.attack_locked = False
     
-    def _apply_physics_and_handle_collisions(self, dt, game_config, tile_rects, screen_rect):
+    def _apply_physics_and_handle_collisions(self, dt, game_config, tile_rects, screen_rect, profiler=None):
         """Combines physics updates and collision handling for robust movement."""
         gravity = game_config.get('gameplay.gravity', 0.3)
         max_fall_speed = game_config.get('gameplay.max_fall_speed', 4.0)
@@ -156,6 +158,8 @@ class Character(pygame.sprite.Sprite):
         self.rect.centerx = round(self.position.x)
 
         # 3. Check for horizontal collisions
+        collision_time = 0.0
+        collision_start = time.perf_counter()
         for tile_rect in tile_rects:
             if self.rect.colliderect(tile_rect):
                 if self.velocity.x > 0:  # Moving right
@@ -164,6 +168,7 @@ class Character(pygame.sprite.Sprite):
                     self.rect.left = tile_rect.right
                 self.position.x = float(self.rect.centerx)
                 self.velocity.x = 0.0
+        collision_time += time.perf_counter() - collision_start
         
         # 4. Check horizontal screen bounds
         if self.rect.left < screen_rect.left:
@@ -187,6 +192,7 @@ class Character(pygame.sprite.Sprite):
 
         # 3. Check for vertical collisions
         self.on_ground = False
+        collision_start = time.perf_counter()
         for tile_rect in tile_rects:
             if self.rect.colliderect(tile_rect):
                 if self.velocity.y > 0:  # Falling
@@ -197,6 +203,7 @@ class Character(pygame.sprite.Sprite):
                     self.rect.top = tile_rect.bottom
                     self.velocity.y = 0.0
                 self.position.y = float(self.rect.centery)
+        collision_time += time.perf_counter() - collision_start
 
         # 4. Check vertical screen bounds
         if self.rect.bottom > screen_rect.bottom:
@@ -211,6 +218,7 @@ class Character(pygame.sprite.Sprite):
 
         # Final ground check to correct for touching (not overlapping) collisions.
         # This prevents a 1-frame delay after landing before being able to jump.
+        collision_start = time.perf_counter()
         if not self.on_ground:
             self.rect.y += 1
             ground_tile_list = [tile for tile in tile_rects if self.rect.colliderect(tile)]
@@ -219,6 +227,9 @@ class Character(pygame.sprite.Sprite):
                 self.on_ground = True
                 if self.velocity.y > 0:
                     self.velocity.y = 0
+        collision_time += time.perf_counter() - collision_start
+        if profiler:
+            profiler.add_collision_time(collision_time)
     
     def _update_input_state(self, input_manager):
         """Update input state from input manager"""
@@ -396,7 +407,7 @@ class Character(pygame.sprite.Sprite):
         # Load, convert, cache, and return the image
         if path and isinstance(path, str):
             try:
-                img = pygame.image.load(path).convert_alpha()
+                img = ImageCache.load(path, None, True)
                 self._image_cache[path] = img
                 return img
             except Exception as e:

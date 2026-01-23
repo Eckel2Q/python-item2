@@ -1,19 +1,21 @@
 import os
 import pygame
+from .image_cache import ImageCache
 
 class MapLoader:
     def __init__(self):
         self.game_map = []
         self.tile_size = 16
         self.destructible_tiles = {}  # Ensure this attribute always exists
+        self.map_version = 0
 
         tile_dir = os.path.join("assets", "tiles")
         tile1_path = os.path.join(tile_dir, "test_block1.png")
         tile2_path = os.path.join(tile_dir, "test_block2.png")
 
         try:
-            self.block_1 = pygame.image.load(tile1_path).convert()
-            self.block_2 = pygame.image.load(tile2_path).convert()
+            self.block_1 = ImageCache.load(tile1_path, None, False)
+            self.block_2 = ImageCache.load(tile2_path, None, False)
             
         except pygame.error as e:
             print(f"Error loading tiles: {e}")
@@ -31,9 +33,11 @@ class MapLoader:
             with open(map_file, 'r') as file:
                 data = file.read().strip().split('\n')
                 self.game_map = [list(row) for row in data]
+                self.map_version += 1
         except FileNotFoundError:
             print(f"Map file {map_file} not found, creating default map")
             self.game_map = self._create_default_map()
+            self.map_version += 1
         
         # Generate collision rects
         for y, row in enumerate(self.game_map):

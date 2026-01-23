@@ -1,6 +1,7 @@
 # game/renderer.py
 import pygame
 import math
+from .image_cache import ImageCache
 
 class Renderer:
     """Enhanced renderer with volumetric lighting and debug support"""
@@ -12,6 +13,7 @@ class Renderer:
         self.small_font = pygame.font.Font(None, 18)
         self.health_bar_width = 100
         self.health_bar_height = 10
+        self._tile_surface_cache = {}
         
         # Lighting colors
         self.light_colors = {
@@ -20,48 +22,48 @@ class Renderer:
             'cool': (200, 220, 255)
         }
 
+    def _get_tile_surface(self, tile_type, tile_size):
+        cache_key = (tile_type, tile_size)
+        if cache_key in self._tile_surface_cache:
+            return self._tile_surface_cache[cache_key]
+        if tile_type == '1':
+            path = "assets/tiles/test_block1.png"
+            fallback_color = (100, 100, 100)
+        elif tile_type == '2':
+            path = "assets/tiles/test_block2.png"
+            fallback_color = (150, 150, 150)
+        elif tile_type == '3':
+            path = "assets/tiles/thing.png"
+            fallback_color = (120, 80, 60)
+        else:
+            surface = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
+            self._tile_surface_cache[cache_key] = surface
+            return surface
+        try:
+            surface = ImageCache.load(path, (tile_size, tile_size), True)
+        except Exception:
+            surface = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
+            surface.fill(fallback_color)
+        self._tile_surface_cache[cache_key] = surface
+        return surface
+
     def draw_map_with_lighting(self, game_map, lighting):
         """Draw map with volumetric lighting effects, map fills the entire surface (dynamic tile size)"""
         surf_width, surf_height = self.surface.get_size()
         map_height = len(game_map)
         map_width = len(game_map[0]) if map_height > 0 else 0
-        # Dynamically calculate tile size to fill the surface
         tile_width = surf_width // map_width if map_width > 0 else 16
         tile_height = surf_height // map_height if map_height > 0 else 16
         tile_size = min(tile_width, tile_height)
         x_offset = (surf_width - (map_width * tile_size)) // 2
         y_offset = (surf_height - (map_height * tile_size)) // 2
-        # Load tile images
-        try:
-            block1 = pygame.image.load("assets/tiles/test_block1.png").convert_alpha()
-            block1 = pygame.transform.scale(block1, (tile_size, tile_size))
-        except:
-            block1 = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
-            block1.fill((100, 100, 100))
-        try:
-            block2 = pygame.image.load("assets/tiles/test_block2.png").convert_alpha()
-            block2 = pygame.transform.scale(block2, (tile_size, tile_size))
-        except:
-            block2 = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
-            block2.fill((150, 150, 150))
-        try:
-            block3 = pygame.image.load("assets/tiles/thing.png").convert_alpha()
-            block3 = pygame.transform.scale(block3, (tile_size, tile_size))
-        except:
-            block3 = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
-            block3.fill((120, 80, 60))
         for y, row in enumerate(game_map):
             for x, tile in enumerate(row):
+                if tile == '0':
+                    continue
                 tile_rect = pygame.Rect(x_offset + x * tile_size, y_offset + y * tile_size, tile_size, tile_size)
+                tile_img = self._get_tile_surface(tile, tile_size).copy()
                 light_intensity = lighting.get_light_at(x, y)
-                if tile == '1':
-                    tile_img = block1.copy()
-                elif tile == '2':
-                    tile_img = block2.copy()
-                elif tile == '3':
-                    tile_img = block3.copy()
-                else:
-                    tile_img = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
                 tile_img.fill((255, 255, 255, int(255 * light_intensity)), special_flags=pygame.BLEND_RGBA_MULT)
                 self.surface.blit(tile_img, tile_rect)
         map_rect = pygame.Rect(x_offset, y_offset, map_width * tile_size, map_height * tile_size)

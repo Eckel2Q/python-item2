@@ -4,11 +4,14 @@ import pygame
 import os
 import sys
 import ctypes
+import tempfile
+import json
 
 # Import the actual classes from the game that we will test
 from game.renderer import Renderer
 from game.sound_manager import SoundManager
 from game.input_manager import InputManager
+from game.engine import FrameProfiler, GameStateLogger
 
 # A simplified mock character for testing purposes, as the real one is complex
 class MockCharacter:
@@ -171,6 +174,52 @@ class TestInputManager(unittest.TestCase):
 
         self.assertFalse(input_manager.is_held(0, 'attack'))
         self.assertTrue(input_manager.is_held(1, 'jump'))
+
+class TestProfilingAndLogging(unittest.TestCase):
+    def test_performance_log_file_created_with_750_frames(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = os.path.join(temp_dir, "performance_profile.json")
+            profiler = FrameProfiler(True, output_path, target_frames=750)
+            for _ in range(750):
+                profiler.begin_frame()
+                profiler.record_input_time(0.001)
+                profiler.add_update_time(0.002)
+                profiler.add_collision_time(0.001)
+                profiler.add_render_time(0.003)
+                profiler.end_frame()
+            with open(output_path, "r") as f:
+                data = json.load(f)
+            self.assertEqual(len(data["frame_times"]), 750)
+            self.assertEqual(len(data["update_deterministic_times"]), 750)
+            self.assertEqual(len(data["input_times"]), 750)
+            self.assertEqual(len(data["collision_times"]), 750)
+            self.assertEqual(len(data["render_times"]), 750)
+
+    def test_state_history_log_file_contains_expected_keys(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = os.path.join(temp_dir, "state_history.jsonl")
+            logger = GameStateLogger(True, output_path)
+            
+            class DummyRollback:
+                confirmed_frame = 5
+            
+            class DummyChar:
+                def __init__(self):
+                    self.position = type("P", (), {"x": 12.5})()
+                    self.health = 80
+            
+            class DummyEngine:
+                current_frame = 10
+                rollback_manager = DummyRollback()
+                characters = [DummyChar()]
+            
+            logger.log_from_engine(DummyEngine())
+            with open(output_path, "r") as f:
+                lines = [line.strip() for line in f if line.strip()]
+            self.assertEqual(len(lines), 1)
+            record = json.loads(lines[0])
+            for key in ["current_frame", "confirmed_frame", "player1_x", "player1_health", "player2_y_velocity"]:
+                self.assertIn(key, record)
 
 if __name__ == '__main__':
     unittest.main(argv=['first-arg-is-ignored'], exit=False) 

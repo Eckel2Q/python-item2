@@ -53,7 +53,11 @@ class GameConfig:
             },
             "debug": {
                 "enabled": False,
-                "rollback_test": False
+                "rollback_test": False,
+                "profiling_enabled": False,
+                "profiling_output": "performance_profile.json",
+                "state_logging_enabled": False,
+                "state_logging_output": "state_history.jsonl"
             }
         }
         
